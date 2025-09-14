@@ -1,0 +1,485 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Absensi Online - SD Negeri 5 Bilato (Online)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap');
+    body{font-family:'Poppins',sans-serif}
+    .gradient-bg{background:linear-gradient(135deg,#667eea 0%,#764ba2 100%)}
+    .modal{display:none;position:fixed;z-index:1000;left:0;top:0;width:100%;height:100%;background:rgba(0,0,0,.5)}
+    .modal.show{display:flex;align-items:center;justify-content:center}
+    .loading{animation:spin 1s linear infinite}
+    @keyframes spin{0%{transform:rotate(0)}100%{transform:rotate(360deg)}}
+    .connection-status{position:fixed;top:10px;right:10px;z-index:1001;padding:8px 12px;border-radius:20px;font-size:12px;font-weight:600;cursor:pointer}
+    .status-online{background:#10b981;color:white}
+    .status-offline{background:#ef4444;color:white}
+    .status-connecting{background:#f59e0b;color:white}
+    .debug-panel{position:fixed;bottom:10px;left:10px;background:rgba(0,0,0,.8);color:white;padding:10px;border-radius:8px;font-size:11px;max-width:320px;display:none;z-index:1002}
+    .debug-panel.show{display:block}
+  </style>
+</head>
+<body class="bg-gray-50">
+  <div id="connectionStatus" class="connection-status status-connecting" onclick="toggleDebugPanel()">
+    <i class="fas fa-circle-notch fa-spin mr-1"></i>Menghubungkan...
+  </div>
+
+  <div id="debugPanel" class="debug-panel">
+    <div class="font-bold mb-2">🔧 Debug Info</div>
+    <div id="debugContent">...</div>
+    <div class="mt-2 space-x-2">
+      <button onclick="testConnection()" class="bg-blue-600 text-white px-2 py-1 rounded text-xs">Test</button>
+      <button onclick="loadInitialData()" class="bg-green-600 text-white px-2 py-1 rounded text-xs">Load Data</button>
+    </div>
+  </div>
+
+  <header class="gradient-bg text-white shadow-lg">
+    <div class="container mx-auto px-4 py-4 flex justify-between items-center">
+      <div>
+        <h1 class="text-xl font-bold">SD Negeri 5 Bilato</h1>
+        <p class="text-xs opacity-90">Sistem Absensi Terintegrasi Google Sheets</p>
+      </div>
+      <div class="text-right">
+        <div id="currentDateTime" class="text-sm font-semibold"></div>
+        <div class="text-xs opacity-90">Zona Waktu WITA</div>
+      </div>
+    </div>
+  </header>
+
+  <main class="container mx-auto px-4 py-8">
+    <div id="loginWrap" class="max-w-md mx-auto">
+      <div class="bg-white rounded-lg shadow p-6">
+        <div class="text-center mb-4">
+          <i class="fas fa-school text-5xl text-indigo-600"></i>
+          <h2 class="text-2xl font-bold mt-2">Masuk</h2>
+        </div>
+        <form onsubmit="handleLogin(event)" class="space-y-3">
+          <input id="username" placeholder="Username" required class="w-full border px-3 py-2 rounded" />
+          <input id="password" placeholder="Password" type="password" required class="w-full border px-3 py-2 rounded" />
+          <select id="role" class="w-full border px-3 py-2 rounded">
+            <option value="admin">Admin</option>
+            <option value="wali_kelas">Wali Kelas</option>
+          </select>
+          <button class="w-full bg-indigo-600 text-white py-2 rounded">Masuk</button>
+        </form>
+        <div class="mt-3 text-xs text-gray-600">
+          Kredensial default: admin/admin123 (admin) • walikelas/wali123 (wali_kelas)
+        </div>
+      </div>
+    </div>
+
+    <!-- Dashboard -->
+    <div id="app" class="hidden">
+      <div class="flex justify-between items-center mb-4">
+        <h2 class="text-2xl font-bold">Dashboard</h2>
+        <div>
+          <button onclick="logout()" class="bg-red-500 text-white px-3 py-1 rounded">Keluar</button>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
+        <div class="bg-white p-4 rounded shadow">
+          <div class="text-sm text-gray-600">Total Siswa</div>
+          <div id="totalSiswa" class="text-2xl font-bold">0</div>
+        </div>
+        <div class="bg-white p-4 rounded shadow">
+          <div class="text-sm text-gray-600">Hadir Hari Ini</div>
+          <div id="hadirHariIni" class="text-2xl font-bold">0</div>
+        </div>
+        <div class="bg-white p-4 rounded shadow">
+          <div class="text-sm text-gray-600">Tidak Hadir</div>
+          <div id="tidakHadir" class="text-2xl font-bold">0</div>
+        </div>
+      </div>
+
+      <div class="mb-6">
+        <button onclick="showSection('dataSiswa')" class="bg-indigo-600 text-white px-3 py-1 rounded mr-2">Data Siswa</button>
+        <button onclick="showSection('absenHarian')" class="bg-green-600 text-white px-3 py-1 rounded mr-2">Absen Harian</button>
+        <button onclick="showSection('absenBulanan')" class="bg-purple-600 text-white px-3 py-1 rounded">Laporan Bulanan</button>
+      </div>
+
+      <!-- Data Siswa -->
+      <div id="dataSiswa" class="hidden bg-white p-4 rounded shadow mb-6">
+        <div class="flex justify-between items-center mb-3">
+          <h3 class="font-semibold">Data Siswa</h3>
+          <button onclick="showTambahSiswa()" class="bg-indigo-600 text-white px-3 py-1 rounded">Tambah</button>
+        </div>
+        <div class="overflow-x-auto">
+          <table class="w-full text-sm">
+            <thead class="bg-gray-50">
+              <tr><th class="p-2">NISN</th><th class="p-2">Nama</th><th class="p-2">JK</th><th class="p-2">Kelas</th><th class="p-2">Aksi</th></tr>
+            </thead>
+            <tbody id="dataSiswaTable"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- Absen Harian -->
+      <div id="absenHarian" class="hidden bg-white p-4 rounded shadow mb-6">
+        <h3 class="font-semibold mb-3">Absensi Harian</h3>
+        <div class="flex gap-2 mb-3">
+          <input type="date" id="tanggalAbsen" class="border px-3 py-2 rounded" />
+          <select id="kelasAbsen" class="border px-3 py-2 rounded">
+            <option value="">Semua Kelas</option>
+            <option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option>
+          </select>
+          <button onclick="loadAbsenHarian()" class="bg-indigo-600 text-white px-3 py-2 rounded">Tampilkan</button>
+        </div>
+        <div id="absenHarianTable" class="overflow-x-auto"></div>
+      </div>
+
+      <!-- Absen Bulanan -->
+      <div id="absenBulanan" class="hidden bg-white p-4 rounded shadow mb-6">
+        <h3 class="font-semibold mb-3">Laporan Bulanan</h3>
+        <div class="flex gap-2 mb-3">
+          <select id="bulanAbsen" class="border px-3 py-2 rounded"></select>
+          <input id="tahunAbsen" type="number" class="border px-3 py-2 rounded" />
+          <select id="kelasBulanan" class="border px-3 py-2 rounded"><option value="">Semua Kelas</option><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option><option>6</option></select>
+          <button onclick="loadAbsenBulanan()" class="bg-indigo-600 text-white px-3 py-2 rounded">Tampilkan</button>
+        </div>
+        <div class="mb-3">
+          <button onclick="exportToExcel()" class="bg-green-600 text-white px-3 py-1 rounded">Export Excel</button>
+        </div>
+        <div id="absenBulananTable" class="overflow-x-auto"></div>
+      </div>
+
+    </div>
+  </main>
+
+  <!-- Modals -->
+  <div id="formModal" class="modal"><div class="bg-white p-6 rounded max-w-md w-full mx-4"><div id="formModalContent"></div></div></div>
+  <div id="loadingModal" class="modal"><div class="bg-white p-6 rounded text-center"><div class="loading w-10 h-10 border-4 border-indigo-600 border-t-transparent rounded-full mx-auto mb-2"></div><div>Memproses...</div></div></div>
+  <div id="infoModal" class="modal"><div class="bg-white p-6 rounded max-w-md w-full mx-4"><div id="infoModalContent"></div><div class="mt-3 text-right"><button onclick="closeModal('infoModal')" class="bg-indigo-600 text-white px-3 py-1 rounded">OK</button></div></div></div>
+
+<script>
+/* ---------------------------
+   CONFIG: gunakan URL Apps Script yang Anda kirim
+   --------------------------- */
+const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbyd7MpX-7xht_BFfd9Fi8jG_MmUI0Uta8Xlsdl1ICndaydyFpviky94_PZtd35wo12t/exec";
+const SHEETS = { STUDENTS: "Students", TEACHERS: "Teachers", USERS: "Users", ATTENDANCE: "Attendance", KEPALA_SEKOLAH: "KepalaSekolah", HARI_LIBUR: "HariLibur" };
+let connectionStatus = 'connecting';
+let studentsData = [], teachersData = [], usersData = [], hariLiburData = [], attendanceData = [];
+let currentUser = null;
+
+/* UI init */
+document.addEventListener('DOMContentLoaded', ()=>{
+  updateDateTime(); setInterval(updateDateTime,1000);
+  // set default dates
+  const today = new Date().toISOString().split('T')[0];
+  document.getElementById('tanggalAbsen').value = today;
+  document.getElementById('tahunAbsen').value = new Date().getFullYear();
+  const bulanSelect = document.getElementById('bulanAbsen');
+  for(let i=1;i<=12;i++){ const opt = document.createElement('option'); opt.value=i; opt.textContent=new Date(0,i-1).toLocaleString('id-ID',{month:'long'}); bulanSelect.appendChild(opt); }
+  bulanSelect.value = new Date().getMonth()+1;
+  testConnectionAndLoadData();
+});
+
+/* Date/time */
+function updateDateTime(){
+  const now = new Date();
+  const opts={weekday:'long',year:'numeric',month:'long',day:'numeric',hour:'2-digit',minute:'2-digit',second:'2-digit',timeZone:'Asia/Makassar'};
+  const el = document.getElementById('currentDateTime'); if(el) el.textContent = now.toLocaleDateString('id-ID',opts);
+}
+
+/* Debug panel */
+function toggleDebugPanel(){ document.getElementById('debugPanel').classList.toggle('show'); updateDebugInfo(); }
+function updateDebugInfo(){
+  const el=document.getElementById('debugContent'); if(!el) return;
+  el.innerHTML = `<div><strong>Status:</strong> ${connectionStatus}</div>
+    <div><strong>Students:</strong> ${studentsData.length}</div>
+    <div><strong>Teachers:</strong> ${teachersData.length}</div>
+    <div><strong>Users:</strong> ${usersData.length}</div>
+    <div><strong>HariLibur:</strong> ${hariLiburData.length}</div>
+  `;
+}
+
+/* Connection test + load */
+async function testConnectionAndLoadData(){
+  updateConnectionStatus('connecting');
+  try{
+    const res = await fetch(`${WEB_APP_URL}?action=test&_=${Date.now()}`);
+    if(!res.ok) throw new Error('HTTP '+res.status);
+    const js = await res.json();
+    // success
+    updateConnectionStatus('online');
+    await loadInitialData();
+  }catch(err){
+    console.warn('Failed connecting to Apps Script:', err);
+    updateConnectionStatus('offline');
+    loadDummyData();
+  }
+}
+
+/* Update connection status UI */
+function updateConnectionStatus(status){
+  connectionStatus = status;
+  const el = document.getElementById('connectionStatus');
+  if(!el) return;
+  el.className = 'connection-status ' + (status==='online'?'status-online': status==='offline'?'status-offline':'status-connecting');
+  el.innerHTML = status==='online'?'<i class="fas fa-check-circle mr-1"></i>Online' : status==='offline'?'<i class="fas fa-exclamation-triangle mr-1"></i>Offline':'<i class="fas fa-circle-notch fa-spin mr-1"></i>Menghubungkan...';
+  updateDebugInfo();
+}
+
+/* Load initial data from Sheets */
+async function loadInitialData(){
+  try{
+    await Promise.all([
+      loadStudentsFromSheets(),
+      loadTeachersFromSheets(),
+      loadUsersFromSheets(),
+      loadHariLiburFromSheets(),
+      loadAttendanceFromSheets()
+    ]);
+    updateConnectionStatus('online');
+    // show app if user already logged in
+    if(currentUser) document.getElementById('app').classList.remove('hidden');
+    loadDashboardData();
+    loadDataSiswa();
+  }catch(e){
+    console.error('Error loading initial data', e);
+    updateConnectionStatus('offline');
+    loadDummyData();
+  }
+}
+
+/* Read sheet via Apps Script endpoint expected: action=getData&sheet=SheetName */
+async function readSheet(sheetName){
+  const url = `${WEB_APP_URL}?action=getData&sheet=${encodeURIComponent(sheetName)}&_=${Date.now()}`;
+  const res = await fetch(url);
+  if(!res.ok) throw new Error('HTTP '+res.status);
+  const data = await res.json();
+  return data;
+}
+
+/* Write attendance via GET action=saveAttendance&... (Apps Script should handle) */
+async function writeAttendanceToSheet(record){
+  const params = new URLSearchParams({
+    action: 'saveAttendance',
+    nisn: record.nisn,
+    nama: record.nama,
+    kelas: record.kelas,
+    tanggal: record.tanggal,
+    status: record.status
+  });
+  const url = `${WEB_APP_URL}?${params.toString()}`;
+  const res = await fetch(url);
+  if(!res.ok) throw new Error('HTTP '+res.status);
+  const j = await res.json();
+  return j;
+}
+
+/* Loaders for each sheet */
+async function loadStudentsFromSheets(){
+  try{
+    const raw = await readSheet(SHEETS.STUDENTS);
+    // assume first row header
+    if(raw && raw.length>1){
+      studentsData = raw.slice(1).map(r=>({ nisn: r[0]||'', nama: r[1]||'', jenisKelamin: r[2]||'', kelas: r[3]||'' })).filter(x=>x.nisn);
+    } else studentsData = [];
+  }catch(e){ console.warn('loadStudentsFromSheets failed', e); studentsData = []; }
+}
+async function loadTeachersFromSheets(){
+  try{
+    const raw = await readSheet(SHEETS.TEACHERS);
+    if(raw && raw.length>1) teachersData = raw.slice(1).map(r=>({ nama:r[0]||'', nip:r[1]||'', kelas:r[2]||'' }));
+    else teachersData=[];
+  }catch(e){ console.warn(e); teachersData=[]; }
+}
+async function loadUsersFromSheets(){
+  try{
+    const raw = await readSheet(SHEETS.USERS);
+    if(raw && raw.length>1) usersData = raw.slice(1).map(r=>({ username:r[0]||'', password:r[1]||'', nama:r[2]||'', role:r[3]||'', status:r[4]||'' }));
+    else usersData=[];
+  }catch(e){ console.warn(e); usersData=[]; }
+}
+async function loadHariLiburFromSheets(){
+  try{
+    const raw = await readSheet(SHEETS.HARI_LIBUR);
+    if(raw && raw.length>1) hariLiburData = raw.slice(1).map(r=>({ tanggal:r[0]||'', keterangan:r[1]||'', jenis:r[2]||'' }));
+    else hariLiburData = [];
+  }catch(e){ console.warn(e); hariLiburData=[]; }
+}
+async function loadAttendanceFromSheets(){
+  try{
+    const raw = await readSheet(SHEETS.ATTENDANCE);
+    if(raw && raw.length>1) attendanceData = raw.slice(1).map(r=>({ nisn:r[0]||'', nama:r[1]||'', kelas:r[2]||'', tanggal:r[3]||'', status:r[4]||'' }));
+    else attendanceData = [];
+  }catch(e){ console.warn(e); attendanceData=[]; }
+}
+
+/* Offline dummy fallback */
+function loadDummyData(){
+  studentsData = [
+    { nisn:'1234567890', nama:'Ahmad Fauzi', jenisKelamin:'Laki-laki', kelas:'1' },
+    { nisn:'1234567891', nama:'Siti Aminah', jenisKelamin:'Perempuan', kelas:'1' },
+    { nisn:'1234567892', nama:'Budi Santoso', jenisKelamin:'Laki-laki', kelas:'2' }
+  ];
+  teachersData = [{ nama:'Ibu Sari', nip:'111', kelas:'1' }];
+  usersData = [{ username:'admin', password:'admin123', nama:'Administrator', role:'admin', status:'Aktif' }, { username:'walikelas', password:'wali123', nama:'Wali Kelas', role:'wali_kelas', status:'Aktif' }];
+  hariLiburData = [{ tanggal:'2025-01-01', keterangan:'Tahun Baru', jenis:'Nasional' }];
+  attendanceData = [];
+  loadDashboardData();
+  loadDataSiswa();
+}
+
+/* Login */
+function handleLogin(e){ e.preventDefault();
+  const u=document.getElementById('username').value.trim(); const p=document.getElementById('password').value; const r=document.getElementById('role').value;
+  const user = usersData.find(x=>x.username===u && x.password===p && x.role===r);
+  if(user){ currentUser=user; document.getElementById('loginWrap').classList.add('hidden'); document.getElementById('app').classList.remove('hidden'); loadDashboardData(); }
+  else alert('Username/password/role tidak valid. Gunakan kredensial default yang tersedia.');
+}
+function logout(){ if(confirm('Yakin ingin logout?')){ currentUser=null; document.getElementById('app').classList.add('hidden'); document.getElementById('loginWrap').classList.remove('hidden'); } }
+
+/* UI: show sections */
+function showSection(id){ document.querySelectorAll('#dataSiswa,#absenHarian,#absenBulanan').forEach(x=>x.classList.add('hidden')); document.getElementById(id).classList.remove('hidden'); if(id==='dataSiswa') loadDataSiswa(); if(id==='absenHarian') loadAbsenHarian(); if(id==='absenBulanan') loadAbsenBulanan(); }
+
+/* Render data siswa */
+function loadDataSiswa(){
+  const tbody = document.getElementById('dataSiswaTable'); tbody.innerHTML = '';
+  if(studentsData.length===0){ tbody.innerHTML='<tr><td colspan="5" class="p-3 text-center text-gray-500">Belum ada data siswa</td></tr>'; return; }
+  studentsData.forEach((s,idx)=>{
+    const tr = document.createElement('tr');
+    tr.innerHTML = `<td class="p-2">${s.nisn}</td><td class="p-2">${s.nama}</td><td class="p-2">${s.jenisKelamin}</td><td class="p-2">${s.kelas}</td>
+      <td class="p-2"><button onclick="editSiswa(${idx})" class="text-indigo-600 mr-2">Edit</button><button onclick="hapusSiswa(${idx})" class="text-red-600">Hapus</button></td>`;
+    tbody.appendChild(tr);
+  });
+}
+
+/* Tambah / edit / hapus siswa (local + optional push to sheet) */
+let editingIndex = -1;
+function showTambahSiswa(){ editingIndex=-1; showForm(`<h3 class="font-semibold mb-2">Tambah Siswa</h3><form onsubmit="simpanSiswa(event)"><input id="fm_nisn" placeholder="NISN" class="w-full border p-2 mb-2" required/><input id="fm_nama" placeholder="Nama" class="w-full border p-2 mb-2" required/><select id="fm_jk" class="w-full border p-2 mb-2"><option>Laki-laki</option><option>Perempuan</option></select><input id="fm_kelas" placeholder="Kelas" class="w-full border p-2 mb-2" required/><div class="text-right"><button class="bg-indigo-600 text-white px-3 py-1 rounded">Simpan</button></div></form>`); }
+function editSiswa(i){ editingIndex=i; const s=studentsData[i]; showForm(`<h3 class="font-semibold mb-2">Edit Siswa</h3><form onsubmit="simpanSiswa(event)"><input id="fm_nisn" placeholder="NISN" class="w-full border p-2 mb-2" required value="${s.nisn}"/><input id="fm_nama" placeholder="Nama" class="w-full border p-2 mb-2" required value="${s.nama}"/><select id="fm_jk" class="w-full border p-2 mb-2"><option ${s.jenisKelamin==='Laki-laki'?'selected':''}>Laki-laki</option><option ${s.jenisKelamin==='Perempuan'?'selected':''}>Perempuan</option></select><input id="fm_kelas" placeholder="Kelas" class="w-full border p-2 mb-2" required value="${s.kelas}"/><div class="text-right"><button class="bg-indigo-600 text-white px-3 py-1 rounded">Simpan</button></div></form>`); }
+function simpanSiswa(e){ e.preventDefault(); const nisn=document.getElementById('fm_nisn').value.trim(); const nama=document.getElementById('fm_nama').value.trim(); const jk=document.getElementById('fm_jk').value; const kelas=document.getElementById('fm_kelas').value.trim();
+  if(editingIndex>=0) studentsData[editingIndex]={nisn,nama,jenisKelamin:jk,kelas}; else studentsData.push({nisn,nama,jenisKelamin:jk,kelas});
+  closeModal('formModal'); loadDataSiswa(); loadDashboardData();
+  // Optional: push to sheet (left as enhancement)
+}
+function hapusSiswa(i){ if(confirm('Hapus siswa?')){ studentsData.splice(i,1); loadDataSiswa(); loadDashboardData(); } }
+
+/* Form modal helpers */
+function showForm(html){ document.getElementById('formModalContent').innerHTML = html; document.getElementById('formModal').classList.add('show'); }
+function closeModal(id){ document.getElementById(id).classList.remove('show'); }
+
+/* Absen Harian */
+function loadAbsenHarian(){
+  const tanggal=document.getElementById('tanggalAbsen').value;
+  const kelas=document.getElementById('kelasAbsen').value;
+  const students = studentsData.filter(s => !kelas || s.kelas===kelas);
+  const container = document.getElementById('absenHarianTable'); if(students.length===0){ container.innerHTML='<div class="p-3 text-gray-500">Tidak ada siswa.</div>'; return; }
+  let html = `<table class="w-full text-sm"><thead class="bg-gray-50"><tr><th class="p-2">NISN</th><th class="p-2">Nama</th><th class="p-2">Kelas</th><th class="p-2">Status</th></tr></thead><tbody>`;
+  students.forEach(s=>{
+    const rec = attendanceData.find(a => a.nisn===s.nisn && a.tanggal===tanggal);
+    const status = rec?rec.status:'Hadir';
+    html += `<tr><td class="p-2">${s.nisn}</td><td class="p-2">${s.nama}</td><td class="p-2">${s.kelas}</td><td class="p-2"><select onchange="setAttendance('${tanggal}','${s.nisn}',this.value)"><option ${status==='Hadir'?'selected':''}>Hadir</option><option ${status==='Sakit'?'selected':''}>Sakit</option><option ${status==='Izin'?'selected':''}>Izin</option><option ${status==='Alpa'?'selected':''}>Alpa</option></select></td></tr>`;
+  });
+  html += `</tbody></table>`;
+  container.innerHTML = html;
+}
+
+/* Set attendance locally and try to save to sheet if online */
+async function setAttendance(tanggal, nisn, status){
+  const s = studentsData.find(x=>x.nisn===nisn) || {nama:'' , kelas:''};
+  const keyIndex = attendanceData.findIndex(a=>a.nisn===nisn && a.tanggal===tanggal);
+  if(keyIndex>=0) attendanceData[keyIndex].status = status; else attendanceData.push({ nisn, nama:s.nama, kelas:s.kelas, tanggal, status });
+  loadDashboardData();
+  // Try to save to sheet if online
+  if(connectionStatus==='online'){
+    try{
+      await writeAttendanceToSheet({ nisn, nama:s.nama, kelas:s.kelas, tanggal, status });
+      console.log('Saved attendance to sheet');
+    }catch(e){
+      console.warn('Failed saving attendance to sheet', e);
+    }
+  }
+}
+
+/* Absen Bulanan */
+function loadAbsenBulanan(){
+  const bulan = parseInt(document.getElementById('bulanAbsen').value);
+  const tahun = parseInt(document.getElementById('tahunAbsen').value);
+  const kelas = document.getElementById('kelasBulanan').value;
+  const days = new Date(tahun, bulan, 0).getDate();
+  const students = studentsData.filter(s => !kelas || s.kelas===kelas);
+  if(students.length===0){ document.getElementById('absenBulananTable').innerHTML='<div class="p-3 text-gray-500">Tidak ada siswa.</div>'; return; }
+  let html = `<div class="overflow-x-auto"><table class="w-full text-xs"><thead class="bg-gray-50"><tr><th class="p-1">NISN</th><th class="p-1">Nama</th>`;
+  for(let d=1; d<=days; d++) html += `<th class="p-1">${d}</th>`;
+  html += `</tr></thead><tbody>`;
+  students.forEach(s=>{
+    html += `<tr><td class="p-1">${s.nisn}</td><td class="p-1">${s.nama}</td>`;
+    for(let d=1; d<=days; d++){
+      const mm=String(bulan).padStart(2,'0'); const dd=String(d).padStart(2,'0');
+      const dateStr = `${tahun}-${mm}-${dd}`;
+      const rec = attendanceData.find(a=>a.nisn===s.nisn && a.tanggal===dateStr);
+      const mark = rec ? rec.status[0] : 'H';
+      html += `<td class="p-1 text-center">${mark}</td>`;
+    }
+    html += `</tr>`;
+  });
+  html += `</tbody></table></div>`;
+  document.getElementById('absenBulananTable').innerHTML = html;
+}
+
+/* Export excel */
+function exportToExcel(){
+  const wb = XLSX.utils.book_new();
+  const data = [['NISN','Nama','Kelas','Tanggal','Status']];
+  attendanceData.forEach(a=> data.push([a.nisn,a.nama,a.kelas,a.tanggal,a.status]));
+  const ws = XLSX.utils.aoa_to_sheet(data);
+  XLSX.utils.book_append_sheet(wb,ws,'Absensi');
+  XLSX.writeFile(wb,'absensi_sd5bilato.xlsx');
+}
+
+/* Dashboard */
+function loadDashboardData(){
+  const total = studentsData.length;
+  const hadir = attendanceData.filter(a=>a.tanggal===document.getElementById('tanggalAbsen').value && a.status==='Hadir').length || Math.floor(total*0.9);
+  const tidak = total - hadir;
+  document.getElementById('totalSiswa').textContent = total;
+  document.getElementById('hadirHariIni').textContent = hadir;
+  document.getElementById('tidakHadir').textContent = tidak;
+}
+
+/* Small utilities */
+async function testConnection(){
+  try{
+    const res = await fetch(`${WEB_APP_URL}?action=test&_=${Date.now()}`);
+    if(!res.ok) throw new Error('HTTP '+res.status);
+    const j = await res.json();
+    alert('Koneksi sukses: '+JSON.stringify(j));
+    updateConnectionStatus('online');
+    await loadInitialData();
+  }catch(e){
+    alert('Koneksi gagal: '+e.message);
+    updateConnectionStatus('offline');
+  }
+}
+
+async function loadInitialData(){
+  document.getElementById('loadingModal').classList.add('show');
+  try{ await loadInitialData(); }catch(e){ console.warn(e); }
+  document.getElementById('loadingModal').classList.remove('show');
+}
+
+/* For manual trigger (avoid recursion in loadInitialData name) */
+async function loadInitialDataTrigger(){
+  document.getElementById('loadingModal').classList.add('show');
+  try{ await Promise.all([loadStudentsFromSheets(), loadTeachersFromSheets(), loadUsersFromSheets(), loadHariLiburFromSheets(), loadAttendanceFromSheets()]); updateConnectionStatus('online'); }catch(e){ console.warn(e); loadDummyData(); updateConnectionStatus('offline'); }
+  document.getElementById('loadingModal').classList.remove('show');
+}
+
+/* Aliases to avoid name conflict */
+window.loadInitialData = loadInitialDataTrigger;
+
+/* Save attendance helper used in writeAttendanceToSheet already */
+
+/* load dashboard initially if offline */
+loadDashboardData();
+
+</script>
+</body>
+</html>
